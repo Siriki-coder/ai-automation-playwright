@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - name: Install backend deps
+        working-directory: backend
+        run: npm ci
+
+      - name: Install frontend deps
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install root dev deps (Playwright)
+        run: npm ci
+
+      - name: Start backend
+        working-directory: backend
+        run: |
+          npm run start &>/tmp/backend.log & echo $! > /tmp/backend.pid
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+
+      - name: Start frontend (production build served)
+        working-directory: frontend
+        run: |
+          npm run build
+          npx http-server dist -p 3000 &>/tmp/frontend.log & echo $! > /tmp/frontend.pid
+
+      - name: Wait for services
+        run: |
+          sleep 5
+
+      - name: Run Playwright tests
+        run: |
+          npx playwright install --with-deps
+          npx playwright test --reporter=list
+        env:
+          E2E_BASE_URL: "http://localhost:3000"
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+
+      - name: Build Docker images (optional)
+        if: ${{ secrets.DOCKERHUB_USERNAME && secrets.DOCKERHUB_TOKEN }}
+        run: |
+          docker build -t ${{ secrets.DOCKERHUB_USERNAME }}/ai-automation-backend:latest backend
+          docker build -t ${{ secrets.DOCKERHUB_USERNAME }}/ai-automation-frontend:latest frontend
+          echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
+          docker push ${{ secrets.DOCKERHUB_USERNAME }}/ai-automation-backend:latest
+          docker push ${{ secrets.DOCKERHUB_USERNAME }}/ai-automation-frontend:latest
